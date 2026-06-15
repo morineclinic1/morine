@@ -1,13 +1,24 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import NaverMap from './components/NaverMap.jsx'
 
 // ============ Config ============
-const NAVER_BOOKING = 'https://booking.naver.com/'
-const NAVER_TALK = 'https://talk.naver.com/ct/wc4umn'
+const NAVER_BOOKING = 'https://booking.naver.com/booking/13/bizes/1631966'
+const NAVER_TALK = 'http://talk.naver.com/WNM1IN0'
+const NAVER_REVIEW = 'https://naver.me/GkIKsjEa'
 const TEL = '051-802-1436'
+const CLINIC = {
+  name: '모린의원',
+  address: '부산광역시 부산진구 새싹로14번길 14 M메디컬빌딩 6층',
+  searchQuery: '모린의원 부산',
+}
 
-// 이벤트 마감일 (블루프린트 기준)
-const EVENT_END = new Date('2026-05-31T23:59:59+09:00')
+// 이벤트 마감일 (해당 월의 마지막 날 자동 계산)
+const getEndOfMonth = () => {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59)
+}
+const EVENT_END = getEndOfMonth()
 
 // ============ Hooks ============
 function useScrollReveal() {
@@ -51,6 +62,23 @@ const track = (name, props = {}) => {
   }
 }
 
+// 문의 내용을 서버리스 프록시(/api/lead) → Apps Script → 구글 시트로 전송.
+// 실패하거나 미설정이어도 사용자 흐름(톡톡 연결)을 막지 않도록 fire-and-forget.
+const sendLead = (data) => {
+  if (typeof window === 'undefined') return
+  try {
+    const payload = JSON.stringify({ ...data, page: window.location?.href || '' })
+    fetch('/api/lead', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {})
+  } catch (e) {
+    // 무시: 접수 전송 실패가 폼 동작을 깨지 않도록
+  }
+}
+
 // ============ App ============
 function App() {
   useScrollReveal()
@@ -60,21 +88,75 @@ function App() {
   const [form, setForm] = useState({ name: '', phone: '', area: '얼굴', preferred: '평일 오후' })
   const [formSubmitted, setFormSubmitted] = useState(false)
 
+  // Exit Intent (이탈 방지) 관련 상태
+  const [showExitPopup, setShowExitPopup] = useState(false)
+  const [exitForm, setExitForm] = useState({ name: '', phone: '', area: '얼굴 (남성 수염/여성 솜털)' })
+  const [exitSubmitted, setExitSubmitted] = useState(false)
+
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 60)
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
 
+  useEffect(() => {
+    // 모바일 뒤로가기 가로채기 (popstate) - 모바일 브라우저 환경에서만 동작하게 제어
+    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
+    if (!isMobile) return
+
+    window.history.pushState({ entry: true }, '')
+    const handlePopState = (e) => {
+      const hasSeen = sessionStorage.getItem('hasSeenExitPopup')
+      if (!hasSeen) {
+        // 이탈 방지 팝업을 띄우고 히스토리를 하나 더 밀어넣어 유저가 즉시 뒤로 나가지 않게 함
+        setShowExitPopup(true)
+        sessionStorage.setItem('hasSeenExitPopup', 'true')
+        window.history.pushState({ entry: true }, '')
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState)
+    }
+  }, [])
+
   const submitForm = (e) => {
     e.preventDefault()
     track('form_submit', { area: form.area })
-    // 데모: 실제로는 백엔드 API 또는 톡톡 메시지 자동 전송
+    // 구글 시트로 접수 (실패해도 톡톡 연결은 진행)
+    sendLead({
+      type: 'consult',
+      name: form.name,
+      phone: form.phone,
+      area: form.area,
+      preferred: form.preferred,
+      source: 'landing',
+    })
     const msg = encodeURIComponent(`[모린의원 상담 신청]\n이름: ${form.name}\n연락처: ${form.phone}\n관심 부위: ${form.area}\n희망 일정: ${form.preferred}`)
     setFormSubmitted(true)
     setTimeout(() => {
       window.open(`${NAVER_TALK}?ref=landing&msg=${msg}`, '_blank')
     }, 800)
+  }
+
+  const submitExitForm = (e) => {
+    e.preventDefault()
+    track('exit_form_submit', { area: exitForm.area })
+    sendLead({
+      type: 'exit',
+      name: exitForm.name,
+      phone: exitForm.phone,
+      area: exitForm.area,
+      source: 'exit_popup',
+    })
+    const msg = encodeURIComponent(`[모린의원 이탈방지 혜택신청]\n이름: ${exitForm.name}\n연락처: ${exitForm.phone}\n관심 부위: ${exitForm.area}`)
+    setExitSubmitted(true)
+    sessionStorage.setItem('hasSeenExitPopup', 'true')
+    setTimeout(() => {
+      window.open(`${NAVER_TALK}?ref=exit_landing&msg=${msg}`, '_blank')
+      setShowExitPopup(false)
+    }, 1000)
   }
 
   return (
@@ -120,7 +202,7 @@ function App() {
           </h1>
 
           <p className="hero-tagline">
-            정교한 시술과 책임제 운영이<br/>
+            정교한 시술이<br/>
             당신만의 깨끗한 일상을 만듭니다.
           </p>
 
@@ -128,84 +210,11 @@ function App() {
 
         <div className="hero-trust-bar">
           <div className="trust-item"><b>3<small>대</small></b><span>젠틀맥스 프로 플러스</span></div>
-          <div className="trust-item"><b>10<small>회+</small></b><span>2개월 추가 책임제</span></div>
-          <div className="trust-item"><b>21<small>:00</small></b><span>평일 야간진료</span></div>
           <div className="trust-item"><b>2<small>분</small></b><span>서면역 13번출구 도보</span></div>
         </div>
       </section>
 
       {/* Connector */}
-      <div className="connector"><span className="dot"></span><span className="line"></span></div>
-
-      {/* ========== S1. 책임제 (광고 매칭 핵심) ========== */}
-      <section className="section commitment" id="commitment">
-        <div className="commit-bg">
-          <img src="/morine/6CbXI7Krr.jpg" alt="" />
-          <div className="commit-overlay"></div>
-        </div>
-        <div className="watermark watermark-light">책임</div>
-
-        <div className="container">
-          <div className="commit-content reveal">
-            <p className="kicker gold">COMMITMENT PROGRAM</p>
-            <h2 className="huge-kor light">
-              10회 이후에도<br/>
-              <em className="gold">남은 털까지 확인합니다</em>
-            </h2>
-            <p className="lead-sub light">제모가 애매하게 끝나지 않도록, 모린은 책임제 기준을 먼저 제안합니다.</p>
-            
-            <p className="commit-desc">
-              "이만하면 됐다"가 아니라,<br/>
-              <strong>"남김없이 끝났다"까지</strong> 책임집니다.
-            </p>
-
-            {/* Comparison chart */}
-            <div className="commit-compare">
-              <div className="cc-item">
-                <div className="cc-bar cc-other">
-                  <span className="cc-label">15회 이상</span>
-                  <div className="cc-fill" style={{height: '100%'}}></div>
-                </div>
-                <p className="cc-name">타원</p>
-              </div>
-              <div className="cc-vs">VS</div>
-              <div className="cc-item highlight">
-                <div className="cc-bar cc-ours">
-                  <span className="cc-label">10회 + 무제한</span>
-                  <div className="cc-fill" style={{height: '67%'}}></div>
-                </div>
-                <p className="cc-name">모린의원</p>
-              </div>
-            </div>
-            <p className="cc-note">10회 시술 이후 <strong>2개월간 잔털 정리</strong> · 추가 결제 없음</p>
-
-            <div className="commit-cards">
-              <div className="commit-card">
-                <div className="commit-num">∞</div>
-                <div className="commit-body">
-                  <h3>2개월 추가 책임제</h3>
-                  <p>10회 이후 추가 결제 없이 2개월간 추가 시술</p>
-                </div>
-              </div>
-              <div className="commit-card">
-                <div className="commit-num">✓</div>
-                <div className="commit-body">
-                  <h3>잔털까지 책임</h3>
-                  <p>완전한 제모 단계까지 모린이 끝맺음 합니다</p>
-                </div>
-              </div>
-            </div>
-
-            <a 
-              href={NAVER_BOOKING} 
-              target="_blank" 
-              rel="noopener noreferrer"
-              className="btn btn-gold btn-large"
-              onClick={() => track('reservation_click', { from: 'commitment' })}
-            >지금 책임제 시작하기 →</a>
-          </div>
-        </div>
-      </section>
       <div className="connector"><span className="dot"></span><span className="line"></span></div>
 
       {/* ========== S1-1. Treatment Rhythm Plan ========== */}
@@ -216,45 +225,29 @@ function App() {
             <p className="kicker gold">TREATMENT RHYTHM</p>
             <h2>
               제모는 한 번의 시술보다<br/>
-              <strong>털이 자라는 리듬을 맞추는 과정</strong>입니다
+              <strong>털이 자라는 리듬을</strong><br/>
+              <strong>맞추는 과정</strong>입니다
             </h2>
-            <p>
-              부위와 모질에 따라 필요한 간격과 회차가 달라집니다.<br/>
-              모린은 상담 단계에서 “내 털에는 어떤 플랜이 맞는지” 먼저 설명합니다.
-            </p>
           </div>
 
           <div className="rhythm-list reveal">
             <article className="rhythm-row">
               <div className="rhythm-media has-image">
-                <img src="/morine/6BAxgNcPA.jpg" alt="레이저 핸드피스와 팁 클로즈업" />
-                <span>실제 장비/팁 이미지</span>
+                <img src="/morine/TYPE%2001.png" alt="남성 수염 레이저 제모 시술" />
               </div>
               <div className="rhythm-copy">
                 <p className="type">TYPE 01.</p>
-                <h3>얇은 털·잔털은 더 촘촘한 레이저 조사</h3>
-                <ul>
-                  <li>권장 이미지: 팔·얼굴 잔털 클로즈업</li>
-                  <li>핵심 메시지: 출력보다 반응 기록이 중요</li>
-                  <li>랜딩 목적: “나에게 맞게 봐주는 곳” 인식</li>
-                </ul>
+                <h3>굵고 빠르게 자라는 털은 강도와 주기 조절</h3>
               </div>
             </article>
 
             <article className="rhythm-row reverse">
-              <div className="rhythm-media placeholder">
-                <b>IMAGE SLOT</b>
-                <span>남성 수염 또는 바디 제모 전용 컷</span>
-                <small>촬영 권장: 턱선/종아리/팔 하완 클로즈업</small>
+              <div className="rhythm-media has-image">
+                <img src="/morine/TYPE%2002.png" alt="겨드랑이 잔털 레이저 제모" />
               </div>
               <div className="rhythm-copy">
                 <p className="type">TYPE 02.</p>
-                <h3>굵고 빠르게 자라는 털은 강도와 주기 조절</h3>
-                <ul>
-                  <li>권장 이미지: 남성 수염·바디 모질 비교</li>
-                  <li>핵심 메시지: 같은 제모라도 부위마다 설계가 다름</li>
-                  <li>랜딩 목적: 가격보다 전문성으로 설득</li>
-                </ul>
+                <h3>얇은 털·잔털은 더 촘촘한 레이저 조사</h3>
               </div>
             </article>
           </div>
@@ -270,7 +263,7 @@ function App() {
             <h2 className="serif-mix">
               이 달의 <em>프로모션</em> 가격
             </h2>
-            <p className="price-disclaimer-top">* 마취크림 · 진정크림 · 쿨링 모두 포함 (추가비용 0원)</p>
+            <p className="price-disclaimer-top">* 남성수염 마취크림 · 진정크림 · 쿨링 모두 포함 (추가비용 0원)</p>
           </div>
 
           {/* 전체 가격표 - 1회 체험가 */}
@@ -288,9 +281,7 @@ function App() {
                   <tr className="row-hot"><td><strong>하관 전체</strong> <span className="hot">HOT</span></td><td className="hide-sm">인중 + 앞턱 + 아래턱 + 볼 + 구레나룻</td><td><s>117,000원</s></td><td><strong>59,000원</strong></td></tr>
                   <tr className="row-hot"><td><strong>눈밑 전체</strong> <span className="hot">HOT</span></td><td className="hide-sm">하관전체 + 눈가 + 목젖 윗부분</td><td><s>137,000원</s></td><td><strong>69,000원</strong></td></tr>
                   <tr><td>하관 소형</td><td className="hide-sm">인중 + 앞턱 + 아래턱 일부</td><td><s>77,000원</s></td><td><strong>39,000원</strong></td></tr>
-                  <tr><td>얼굴 전체</td><td className="hide-sm">얼굴 전 영역</td><td><s>157,000원</s></td><td><strong>79,000원</strong></td></tr>
-                  <tr><td>브라질리언</td><td className="hide-sm">성기 + 항문 + 회음부</td><td><s>160,000원</s></td><td><strong>89,000원</strong></td></tr>
-                  <tr><td>항문 + 회음부 쉐이빙</td><td className="hide-sm">민감 부위 시술 전 쉐이빙 서비스</td><td>—</td><td><strong>10,000원</strong></td></tr>
+                  <tr><td>브라질리언</td><td className="hide-sm">성기 + 항문 + 회음부</td><td><s>160,000원</s></td><td><strong>79,000원</strong></td></tr>
                 </tbody>
               </table>
             </div>
@@ -305,12 +296,10 @@ function App() {
                   <tr><th>부위</th><th className="hide-sm">구성</th><th>1회 정상가</th><th>1회 체험가</th></tr>
                 </thead>
                 <tbody>
-                  <tr><td>겨드랑이</td><td className="hide-sm">양 겨드랑이 전체</td><td><s>25,000원</s></td><td><strong>13,000원</strong></td></tr>
-                  <tr className="row-hot"><td><strong>팔 전체 (손 포함)</strong> <span className="hot">HOT</span></td><td className="hide-sm">팔 상완 + 하완 + 손등 + 손가락</td><td><s>120,000원</s></td><td><strong>61,000원</strong></td></tr>
-                  <tr className="row-hot"><td><strong>다리 전체 (발 포함)</strong> <span className="hot">HOT</span></td><td className="hide-sm">허벅지 + 종아리 + 발등 + 발가락</td><td><s>145,000원</s></td><td><strong>79,000원</strong></td></tr>
-                  <tr><td>종아리 + 무릎</td><td className="hide-sm">무릎 포함 종아리 전체</td><td><s>70,000원</s></td><td><strong>39,000원</strong></td></tr>
-                  <tr className="row-hot"><td><strong>브라질리언</strong> <span className="hot">HOT</span></td><td className="hide-sm">성기 + 항문 + 회음부</td><td><s>130,000원</s></td><td><strong>69,000원</strong></td></tr>
-                  <tr><td>항문 + 회음부 쉐이빙</td><td className="hide-sm">민감 부위 시술 전 쉐이빙 서비스</td><td>—</td><td><strong>10,000원</strong></td></tr>
+                  <tr><td>겨드랑이</td><td className="hide-sm">양 겨드랑이 전체</td><td><s>25,000원</s></td><td><strong>15,000원</strong></td></tr>
+                  <tr className="row-hot"><td><strong>팔 전체 (손 포함)</strong> <span className="hot">HOT</span></td><td className="hide-sm">팔 상완 + 하완 + 손등 + 손가락</td><td><s>120,000원</s></td><td><strong>69,000원</strong></td></tr>
+                  <tr><td>종아리 + 무릎</td><td className="hide-sm">무릎 포함 종아리 전체</td><td><s>70,000원</s></td><td><strong>41,000원</strong></td></tr>
+                  <tr className="row-hot"><td><strong>브라질리언</strong> <span className="hot">HOT</span></td><td className="hide-sm">성기 + 항문 + 회음부</td><td><s>130,000원</s></td><td><strong>79,000원</strong></td></tr>
                 </tbody>
               </table>
             </div>
@@ -338,40 +327,8 @@ function App() {
         </div>
       </section>
 
-      {/* ========== S3. Why Morine ========== */}
-      <section className="section why" id="why">
-        <div className="watermark">전문</div>
-        <div className="container">
-          <div className="section-header reveal">
-            <p className="kicker">WHY MORINE?</p>
-            <p className="eng-italic">Hair Removal Only.</p>
-            <h2 className="huge-kor">제모에 필요한 기준만<br/><em>촘촘하게 남겼습니다</em></h2>
-            <p className="lead-sub">피부 상태, 모의 굵기, 대기 동선, 시술 후 기록까지.<br/>모린은 제모를 받는 과정 전체를 기준으로 설계합니다.</p>
-          </div>
-
-          <div className="why-grid">
-            {[
-              {n:'01', t:'맞춤의 디테일', d:'피부 톤, 모의 굵기, 반응 하나까지 섬세하게 살피는 1:1 시술', img:'/morine/6BAhwH6WH.jpg'},
-              {n:'02', t:'머무는 순간의 편안함', d:'시선 걱정 없이 온전히 개인에게 집중되는 1인 공간', img:'/morine/6BAtFkrPK.jpg'},
-              {n:'03', t:'소중한 당신의 시간', d:'꼼꼼한 제모로 내원 횟수를 줄이고, 일상으로 더 빠르게', img:'/morine/6BAlL2EZo.jpg'},
-            ].map((c, i) => (
-              <div className="why-card reveal" key={i} style={{transitionDelay: `${i*0.1}s`}}>
-                <div className="why-img"><img src={c.img} alt={c.t} /></div>
-                <div className="why-body">
-                  <span className="why-label">KEY POINT {c.n}</span>
-                  <h3>{c.t}</h3>
-                  <p>{c.d}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <div className="connector"><span className="dot"></span><span className="line"></span></div>
-
       {/* ========== S4. Defined by Detail (5 values) ========== */}
-      <section className="section detail">
+      <section className="section detail" id="why">
         <div className="watermark watermark-light">디테일</div>
         <div className="container">
           <div className="section-header reveal">
@@ -380,19 +337,26 @@ function App() {
             <h2 className="huge-kor light">기록하고, 살피고,<br/><em className="gold">다음 회차에 반영합니다</em></h2>
             <p className="lead-sub light">같은 부위라도 피부와 털의 반응은 다르기 때문에<br/>모린은 매 회차의 디테일을 남깁니다.</p>
           </div>
-          <div className="detail-grid">
+          <div className="why-grid detail-cards">
             {[
-              {t:'Customized', l:'맞춤형', d:'시술 후 개인별 시술 레포트 제공. 레이저 세기를 기록하고 반응을 확인해 맞춤형으로 시술합니다.'},
-              {t:'Privacy', l:'프라이버시', d:'리클라이너 대기실부터 시술실까지 항상 1인 공간. 세심한 쉐이빙 서비스도 준비됩니다.'},
-              {t:'Rest', l:'휴식', d:'바디제모를 위한 전용 샤워실, 긴장을 녹여 줄 원내 카페 음료까지 준비됩니다.'},
-              {t:'Clean', l:'깨끗함', d:'UV살균된 1인 1팁 사용으로 위생적인 시술. 환풍·공기청정기로 탄 냄새와 연기를 최소화합니다.'},
-              {t:'Prompt', l:'신속함', d:'100% 예약제로 필요하신 시술만 빠르게. 부담스런 상담이나 추가 결제 권유는 모린에 없습니다.'},
-            ].map((d, i) => (
-              <div className="detail-card reveal" key={i} style={{transitionDelay: `${i*0.06}s`}}>
-                <span className="detail-num serif italic">{String(i+1).padStart(2,'0')}</span>
-                <h3 className="serif">{d.t}</h3>
-                <p className="detail-label">[ {d.l} ]</p>
-                <p className="detail-desc">{d.d}</p>
+              {n:'01', t:'Customized', l:'맞춤형', d:['시술 후 개인별 시술 레포트 제공.', '레이저 세기를 기록하고 반응을 확인해 맞춤형으로 시술합니다.'], img:'/morine/6CrFE4uyS.png'},
+              {n:'02', t:'Privacy', l:'프라이버시', d:['리클라이너 대기실부터 시술실까지 항상 1인 공간.', '세심한 쉐이빙 서비스도 준비됩니다.'], img:'/morine/6CJad1w9N.jpg'},
+              {n:'03', t:'Rest', l:'휴식', d:['바디제모를 위한 전용 샤워실,', '긴장을 녹여 줄 원내 카페 음료까지 준비됩니다.'], img:'/morine/6BebpRMSd.jpg'},
+              {n:'04', t:'Clean', l:'깨끗함', d:['UV살균된 1인 1팁 사용으로 위생적인 시술.', '환풍·공기청정기로 탄 냄새와 연기를 최소화합니다.'], img:'/morine/6DzJ_fp-f.png'},
+              {n:'05', t:'Prompt', l:'신속함', d:['100% 예약제로 필요하신 시술만 빠르게.', '부담스런 상담이나 추가 결제 권유는 모린에 없습니다.'], img:'/morine/6Bebqig1z.jpg'},
+            ].map((item, i) => (
+              <div className="why-card reveal" key={i} style={{transitionDelay: `${i*0.06}s`}}>
+                <div className="why-img"><img src={item.img} alt={item.l} /></div>
+                <div className="why-body">
+                  <span className="detail-num">{item.n}</span>
+                  <h3>{item.t}</h3>
+                  <p className="detail-label">[ {item.l} ]</p>
+                  <div className="detail-desc">
+                    {item.d.map((line, j) => (
+                      <p key={j}>{line}</p>
+                    ))}
+                  </div>
+                </div>
               </div>
             ))}
           </div>
@@ -420,14 +384,9 @@ function App() {
             </div>
             <div className="eq-text">
               <p className="eyebrow-sm">GENTLEMAX PRO PLUS</p>
+              <p className="eq-name-ko">젠틀맥스 프로 플러스</p>
               <h3 className="serif-mix">프리미엄 제모 레이저, <em>3대 도입</em></h3>
               <p className="eq-desc">비용을 아끼기 위해 타협하지 않습니다. 3대를 구비해 대기 없는 맞춤형 시술을 제공합니다.</p>
-              <div className="eq-stats">
-                <div><b>38<small>%↑</small></b><span>출력 향상</span></div>
-                <div><b>2<small>ms</small></b><span>펄스 폭</span></div>
-                <div><b>1:1</b><span>1인 1팁</span></div>
-                <div><b>4중</b><span>통증 완화</span></div>
-              </div>
             </div>
           </div>
 
@@ -478,30 +437,23 @@ function App() {
           <div className="section-header reveal">
             <p className="eyebrow">MORINE SPACE</p>
             <h2 className="serif-mix">제모만을 위해 <em>준비된 공간</em></h2>
-            <p className="section-sub">남녀분리 파우더룸 · 1인 리클라이너 대기실 · 전용 샤워실 · 원내 카페</p>
           </div>
           <div className="gallery reveal">
-            <div className="g-large">
-              <img src="/morine/6BAtESae-.jpg" alt="모린 라운지" />
-              <div className="g-cap"><span>01</span><p>모린 라운지</p></div>
+            <div className="g-item">
+              <img src="/morine/6BAtESae-.jpg" alt="모린 로비" />
+              <div className="g-cap"><span>01</span><p>모린 로비</p></div>
             </div>
-            <div className="g-side">
-              <div className="g-small">
-                <img src="/morine/6BAlKLKQ3.jpg" alt="대기 공간" />
-                <div className="g-cap"><span>02</span><p>대기 공간</p></div>
-              </div>
-              <div className="g-small">
-                <img src="/morine/6BAtFkrPK.jpg" alt="라운지 영역" />
-                <div className="g-cap"><span>03</span><p>라운지 영역</p></div>
-              </div>
-              <div className="g-small">
-                <img src="/morine/6BAfIk_ns.jpg" alt="모린 사인" />
-                <div className="g-cap"><span>04</span><p>리셉션</p></div>
-              </div>
-              <div className="g-small">
-                <img src="/morine/6BAlL2EZo.jpg" alt="모린 인테리어" />
-                <div className="g-cap"><span>05</span><p>프라이빗 공간</p></div>
-              </div>
+            <div className="g-item">
+              <img src="/morine/222222.jpg" alt="1인 리클라이너 대기실" />
+              <div className="g-cap"><span>02</span><p>1인 리클라이너 대기실</p></div>
+            </div>
+            <div className="g-item">
+              <img src="/morine/3333333333.jpg" alt="바디제모 전용 샤워실" />
+              <div className="g-cap"><span>03</span><p>바디제모 전용 샤워실</p></div>
+            </div>
+            <div className="g-item">
+              <img src="/morine/444444444444.jpg" alt="원내 카페" />
+              <div className="g-cap"><span>04</span><p>원내 카페</p></div>
             </div>
           </div>
         </div>
@@ -519,7 +471,6 @@ function App() {
               </h2>
               <ul className="form-perks">
                 <li><span>✓</span> 100% 예약제 — 부담스런 추가 결제 권유 없음</li>
-                <li><span>✓</span> 마취크림·쿨링·진정크림 모두 포함</li>
                 <li><span>✓</span> 평일 21:00까지 야간진료</li>
                 <li><span>✓</span> 서면역 13번 출구 도보 2분</li>
               </ul>
@@ -558,7 +509,6 @@ function App() {
                       <option>하체 (다리·종아리)</option>
                       <option>겨드랑이</option>
                       <option>브라질리언</option>
-                      <option>웨딩라인 패키지</option>
                       <option>기타 / 상담 후 결정</option>
                     </select>
                   </label>
@@ -596,12 +546,11 @@ function App() {
           </div>
           <div className="faq-list reveal">
             {[
-              {q:'제모는 보통 몇 회 정도 받아야 하나요?', a:'개인 모량과 부위에 따라 다르지만 일반적으로 8~12회 시술을 권장합니다. 모린의원은 10회 시술 이후 2개월간 무제한 잔털 정리가 포함된 책임제를 운영하고 있어, "남김없이 끝났다"까지 책임집니다.'},
+              {q:'제모는 보통 몇 회 정도 받아야 하나요?', a:'남성 제모는 일반적으로 10회 전후의 시술이 필요합니다. 여성 바디 제모의 경우 5회로 상당 부분 제모가 되지만, 깔끔한 제모 및 유지 관리를 희망하시는 경우 10회가 필요할 수 있습니다. 겨드랑이, 브라질리언의 경우 남/여 모두 10회 전후의 시술이 필요합니다.'},
               {q:'시술 시 통증은 어떤가요?', a:'모린은 4중 통증 완화 프로그램(마취 크림, 쿨링 가스, 쿨링 에어, 아이싱 스틱)을 운영합니다. 통증에 민감하신 분도 편안하게 시술받으실 수 있습니다.'},
               {q:'시술 당일 어떻게 준비해야 하나요?', a:'전날 저녁 또는 당일 아침에 면도 후 내원해주세요. 시술 당일 로션, 선크림은 바르지 않는 것이 좋으며, 태닝·왁싱은 시술 전 피해주셔야 합니다.'},
               {q:'표시된 가격 외에 추가 비용이 있나요?', a:'없습니다. 모린의 모든 시술가에는 마취크림, 진정크림 도포, 쿨링이 모두 포함되어 있어 추가 비용이 발생하지 않습니다.'},
-              {q:'예약 없이 방문해도 되나요?', a:'모린의원은 100% 예약제로 운영됩니다. 대기 시간 없이 시술받으실 수 있도록 네이버예약 또는 톡톡으로 사전 예약 부탁드립니다.'},
-              {q:'주차는 어떻게 하나요?', a:'M메디컬빌딩 내 기계식 주차가 가능합니다. 서면역 13번 출구에서 도보 2분 거리로 대중교통도 매우 편리합니다.'},
+              {q:'예약 없이 방문해도 되나요?', a:'모린의원은 100% 예약제로 운영됩니다. 대기 시간 없이 시술받으실 수 있도록 네이버예약으로 사전 예약 부탁드립니다.'},
             ].map((f, i) => (
               <div className={`faq-item ${openFaq === i ? 'open' : ''}`} key={i}>
                 <button className="faq-q" onClick={() => setOpenFaq(openFaq === i ? -1 : i)}>
@@ -635,13 +584,13 @@ function App() {
             <p className="eyebrow">CLINIC GUIDE</p>
             <h2 className="serif-mix">오시는 <em>길</em></h2>
           </div>
-          <div className="loc-grid reveal">
-            <div className="loc-info">
+          <div className="loc-grid">
+            <div className="loc-info reveal">
               <div className="loc-row">
                 <p className="loc-label">ADDRESS</p>
                 <p className="loc-text">부산광역시 부산진구 새싹로14번길 14<br/>M메디컬빌딩 6층</p>
                 <span className="loc-tag">서면역 13번 출구 도보 2분</span>
-                <p className="loc-sub">M메디컬빌딩 내 기계식 주차 가능</p>
+                <p className="loc-sub">모린이 위치한 M메디컬빌딩 1층 자주식, 기계식 주차 가능</p>
               </div>
               <div className="loc-row">
                 <p className="loc-label">HOURS</p>
@@ -654,7 +603,6 @@ function App() {
               <div className="loc-row">
                 <p className="loc-label">CONTACT</p>
                 <a href={`tel:${TEL.replace(/-/g,'')}`} className="loc-phone">{TEL}</a>
-                <p className="loc-sub">FAX 051-802-1437</p>
               </div>
               <div className="loc-maps">
                 <a href="https://map.kakao.com/?q=모린의원" target="_blank" rel="noopener noreferrer" className="map-pill kakao">카카오맵</a>
@@ -663,11 +611,10 @@ function App() {
               </div>
             </div>
             <div className="loc-map">
-              <iframe
-                src="https://maps.google.com/maps?q=%EB%B6%80%EC%82%B0%EA%B4%91%EC%97%AD%EC%8B%9C+%EB%B6%80%EC%82%B0%EC%A7%84%EA%B5%AC+%EC%83%88%EC%8B%B9%EB%A1%9C14%EB%B2%88%EA%B8%B8+14&output=embed"
-                title="모린의원 위치"
-                loading="lazy"
-                referrerPolicy="no-referrer-when-downgrade"
+              <NaverMap
+                address={CLINIC.address}
+                title={CLINIC.name}
+                searchQuery={CLINIC.searchQuery}
               />
             </div>
           </div>
@@ -685,7 +632,7 @@ function App() {
             <p className="eyebrow gold">BEGIN YOUR MORINE EXPERIENCE</p>
             <h2 className="serif-mix light">
               지금 시작하면, <em className="gold">프로모션</em>가로<br/>
-              제모 책임제를 경험하실 수 있습니다
+              제모를 경험하실 수 있습니다
             </h2>
             <p className="final-cd">이벤트 마감까지 <strong>D-{cd.days}</strong></p>
             <div className="final-actions">
@@ -727,7 +674,6 @@ function App() {
             <a href="#">비급여진료비</a>
           </div>
           <p className="compliance">
-            ※ 의료광고 사전심의필 제 ____호 (유효기간 ____년 ____월까지)<br/>
             ※ 본 페이지는 의료법 제56조에 의거 의료광고 사전심의 대상 콘텐츠 미게시 정책을 준수합니다.
           </p>
           <p className="copyright">© 2026 MORINE CLINIC. All Rights Reserved.</p>
@@ -736,14 +682,6 @@ function App() {
 
       {/* Sticky Bottom CTA */}
       <div className="sticky-cta">
-        <a 
-          href={`tel:${TEL.replace(/-/g,'')}`} 
-          className="s-btn phone"
-          onClick={() => track('phone_click', { from: 'sticky' })}
-        >
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.13.96.37 1.9.72 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.91.35 1.85.59 2.81.72A2 2 0 0122 16.92z"/></svg>
-          <span>전화</span>
-        </a>
         <a 
           href={NAVER_TALK} 
           target="_blank" 
@@ -764,7 +702,92 @@ function App() {
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11z"/></svg>
           <span>네이버 예약</span>
         </a>
+        <a 
+          href={NAVER_REVIEW} 
+          target="_blank" 
+          rel="noopener noreferrer" 
+          className="s-btn review"
+          onClick={() => track('review_click', { from: 'sticky' })}
+        >
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
+          <span>네이버 후기 살펴보기</span>
+        </a>
       </div>
+
+      {/* Exit Intent Modal (이탈 방지 팝업) */}
+      {showExitPopup && (
+        <div className="exit-modal-container">
+          <div className="exit-overlay" onClick={() => setShowExitPopup(false)}></div>
+          <div className="exit-popup">
+            <button className="exit-close-btn" onClick={() => setShowExitPopup(false)} aria-label="닫기">×</button>
+            <div className="exit-badge">🎁 이탈 방지 특별 혜택</div>
+            <h2>잠깐만요, 벌써 가시나요? 😢</h2>
+            <p className="exit-sub">
+              지금 상담 신청하시면 <strong>대기 없는 빠른 예약</strong>과 함께<br/>
+              <strong>모린의원만의 이 달의 특별 프로모션</strong>을 안내해 드립니다!
+            </p>
+
+            <form className="exit-form" onSubmit={submitExitForm}>
+              {!exitSubmitted ? (
+                <>
+                  <div className="exit-form-row">
+                    <label htmlFor="exit-name">이름</label>
+                    <input 
+                      id="exit-name"
+                      type="text" 
+                      required 
+                      placeholder="이름을 입력해주세요" 
+                      value={exitForm.name}
+                      onChange={(e) => setExitForm({...exitForm, name: e.target.value})}
+                    />
+                  </div>
+                  <div className="exit-form-row">
+                    <label htmlFor="exit-phone">연락처</label>
+                    <input 
+                      id="exit-phone"
+                      type="tel" 
+                      required 
+                      placeholder="연락처 (예: 010-0000-0000)" 
+                      value={exitForm.phone}
+                      onChange={(e) => setExitForm({...exitForm, phone: e.target.value})}
+                    />
+                  </div>
+                  <div className="exit-form-row">
+                    <label htmlFor="exit-area">관심 부위</label>
+                    <select 
+                      id="exit-area"
+                      value={exitForm.area} 
+                      onChange={(e) => setExitForm({...exitForm, area: e.target.value})}
+                    >
+                      <option>얼굴 (남성 수염/여성 솜털)</option>
+                      <option>상체 (가슴·복부·팔 등)</option>
+                      <option>하체 (다리·종아리)</option>
+                      <option>겨드랑이</option>
+                      <option>브라질리언</option>
+                      <option>기타 / 상담 후 결정</option>
+                    </select>
+                  </div>
+                  <p className="exit-policy">
+                    * 수집된 개인정보는 상담 완료 및 예약 지원 용도로만 사용되며 즉시 안전하게 폐기됩니다.
+                  </p>
+                  <button type="submit" className="btn btn-primary btn-block btn-large exit-submit-btn">
+                    혜택 적용하고 빠른 상담 신청하기
+                  </button>
+                  <button type="button" className="exit-cancel-link" onClick={() => setShowExitPopup(false)}>
+                    아니오, 혜택을 포기하고 그냥 나가겠습니다.
+                  </button>
+                </>
+              ) : (
+                <div className="exit-success">
+                  <div className="exit-success-icon">✓</div>
+                  <h3>특별 혜택 적용 완료!</h3>
+                  <p>곧 네이버 톡톡 상담창으로 이동하여 친절한 안내를 도와드리겠습니다.</p>
+                </div>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
     </>
   )
 }
