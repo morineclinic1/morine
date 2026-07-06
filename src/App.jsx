@@ -595,10 +595,10 @@ function App() {
               <div className="loc-row">
                 <p className="loc-label">HOURS</p>
                 <div className="loc-hours">
-                  <div><span>평일</span><strong>PM 1:00 ~ PM 9:00</strong><small>(접수마감 20:30)</small></div>
-                  <div><span>토요일</span><strong>AM 11:00 ~ PM 6:00</strong><small>(접수마감 17:30)</small></div>
+                  <div><span>월·화·수·금</span><strong>PM 1:00 ~ PM 9:00</strong><small>(접수마감 20:30)</small></div>
+                  <div><span>토·일</span><strong>AM 11:00 ~ PM 6:00</strong><small>(접수마감 17:30)</small></div>
                 </div>
-                <p className="loc-sub">* 일요일 휴진 / 공휴일 단축 / 점심시간 없이 정상진료</p>
+                <p className="loc-sub">* 주말 정상진료 / 평일 야간진료 / 목요일 휴진</p>
               </div>
               <div className="loc-row">
                 <p className="loc-label">CONTACT</p>
