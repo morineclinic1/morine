@@ -281,7 +281,7 @@ function App() {
                   <tr className="row-hot"><td><strong>하관 전체</strong> <span className="hot">HOT</span></td><td className="hide-sm">인중 + 앞턱 + 아래턱 + 볼 + 구레나룻</td><td><s>117,000원</s></td><td><strong>59,000원</strong></td></tr>
                   <tr className="row-hot"><td><strong>눈밑 전체</strong> <span className="hot">HOT</span></td><td className="hide-sm">하관전체 + 눈가 + 목젖 윗부분</td><td><s>137,000원</s></td><td><strong>69,000원</strong></td></tr>
                   <tr><td>하관 소형</td><td className="hide-sm">인중 + 앞턱 + 아래턱 일부</td><td><s>77,000원</s></td><td><strong>39,000원</strong></td></tr>
-                  <tr><td>브라질리언</td><td className="hide-sm">성기 + 항문 + 회음부</td><td><s>160,000원</s></td><td><strong>79,000원</strong></td></tr>
+                  <tr><td>브라질리언</td><td className="hide-sm">성기 + 항문 + 회음부</td><td><s>181,000원</s></td><td><strong>99,000원</strong></td></tr>
                 </tbody>
               </table>
             </div>
