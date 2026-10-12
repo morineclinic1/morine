@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 
 .vercel
+
+# graphify local cache
+graphify-out/cache/
